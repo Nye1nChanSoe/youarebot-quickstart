@@ -1,4 +1,13 @@
 services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:latest
+    container_name: youarebot-mlflow
+    command: mlflow ui --host 0.0.0.0 --port 5000 --backend-store-uri /mlflow/mlruns
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./scripts/mlruns:/mlflow/mlruns
+
   llm:
     image: ollama/ollama:latest
     container_name: youarebot-llm
@@ -7,15 +16,30 @@ services:
     volumes:
       - ollama_data:/root/.ollama
 
-  fastapi:
-    build: .
-    container_name: youarebot-fastapi
+  classifier:
+    build:
+      context: .
+      dockerfile: services/classifier/Dockerfile
+    container_name: youarebot-classifier
+    ports:
+      - "8001:8000"
     environment:
-      LLM_URL: http://llm:11434/api/chat
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      - mlflow
+
+  orchestrator:
+    build: .
+    container_name: youarebot-orchestrator
+    command: uvicorn services.orchestrator.main:app --host 0.0.0.0 --port 8000
+    environment:
+      CLASSIFIER_URL: http://classifier:8000/predict
+      LLM_URL: http://llm:11434/v1/chat/completions
       LLM_MODEL: tinyllama
     ports:
-      - "6872:6872"
+      - "6872:8000"
     depends_on:
+      - classifier
       - llm
 
   streamlit:
@@ -23,11 +47,11 @@ services:
     container_name: youarebot-streamlit
     command: streamlit run app/web/streamlit_app.py --server.port=8501 --server.address=0.0.0.0
     environment:
-      BOT_URL: http://fastapi:6872
+      BOT_URL: http://orchestrator:8000
     ports:
       - "8501:8501"
     depends_on:
-      - fastapi
+      - orchestrator
 
 volumes:
   ollama_data:
