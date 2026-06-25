@@ -3,43 +3,45 @@ import requests
 from fastapi import FastAPI, HTTPException
 
 from app.core.logging import app_logger
-from app.models import (
-    GetMessageRequestModel,
-    GetMessageResponseModel,
-    IncomingMessage,
-    Prediction,
-)
+from app.models import GetMessageRequestModel, GetMessageResponseModel
 
 app = FastAPI()
 
-CLASSIFIER_URL = os.getenv("CLASSIFIER_URL", "http://127.0.0.1:443/predict")
+LLM_URL = os.getenv("LLM_URL", "http://localhost:11434/api/chat")
+LLM_MODEL = os.getenv("LLM_MODEL", "tinyllama")
 
 
 @app.post("/get_message", response_model=GetMessageResponseModel)
 async def get_message(body: GetMessageRequestModel):
-    app_logger.info(
-        f"Received message dialog_id: {body.dialog_id}, last_msg_id: {body.last_message_id}"
-    )
-
-    return GetMessageResponseModel(
-        new_msg_text=body.last_msg_text,
-        dialog_id=body.dialog_id,
-    )
-
-
-@app.post("/predict", response_model=Prediction)
-def predict(msg: IncomingMessage) -> Prediction:
     try:
         response = requests.post(
-            CLASSIFIER_URL,
-            json=msg.model_dump(mode="json"),
-            timeout=60,
+            LLM_URL,
+            json={
+                "model": LLM_MODEL,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "You are a helpful, concise chatbot.",
+                    },
+                    {
+                        "role": "user",
+                        "content": body.last_msg_text,
+                    },
+                ],
+                "stream": False,
+            },
+            timeout=120,
         )
         response.raise_for_status()
-        return Prediction(**response.json())
+        data = response.json()
 
-    except requests.RequestException as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Classifier service error: {exc}",
-        )
+        reply = data["message"]["content"]
+
+    except Exception as exc:
+        app_logger.exception("LLM request failed")
+        raise HTTPException(status_code=502, detail=f"LLM error: {exc}")
+
+    return GetMessageResponseModel(
+        new_msg_text=reply,
+        dialog_id=body.dialog_id,
+    )
